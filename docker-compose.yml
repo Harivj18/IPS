@@ -1,0 +1,100 @@
+version: '3.8'
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:29092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  intake-api:
+    build: ./intake-api
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgresql://csp_dev_pg:ws9XgGB6AdzUX5H2@192.168.58.194:5757/d_csp_db
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_TOPIC_RECEIVED: ips.tx.received
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  validation-service:
+    build: ./validation-service
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://csp_dev_pg:ws9XgGB6AdzUX5H2@192.168.58.194:5757/d_csp_db
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_TOPIC_RECEIVED: ips.tx.received
+      KAFKA_TOPIC_VALIDATED: ips.tx.validated
+      KAFKA_TOPIC_REJECTED: ips.tx.rejected
+      MAX_AMOUNT_LIMIT: "5000"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  ledger-service:
+    build: ./ledger-service
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://csp_dev_pg:ws9XgGB6AdzUX5H2@192.168.58.194:5757/d_csp_db
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_TOPIC_VALIDATED: ips.tx.validated
+      KAFKA_TOPIC_COMPLETED: ips.tx.completed
+      KAFKA_TOPIC_FAILED: ips.tx.failed
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  notification-service:
+    build: ./notification-service
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://csp_dev_pg:ws9XgGB6AdzUX5H2@192.168.58.194:5757/d_csp_db
+      KAFKA_BROKERS: kafka:29092
+      KAFKA_TOPIC_COMPLETED: ips.tx.completed
+      KAFKA_TOPIC_FAILED: ips.tx.failed
+      KAFKA_TOPIC_REJECTED: ips.tx.rejected
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  ops-console:
+    build: ./ops-console
+    ports:
+      - "4200:80"
+    environment:
+      API_URL: http://localhost:3000
+    depends_on:
+      - intake-api
+
